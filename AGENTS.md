@@ -161,8 +161,11 @@ renderer never stalls. Transport (`POST /api/song/control`: pause/resume/seek, U
 `static/js/song-transport.js`) restarts the Pi player at the chosen MP3 frame
 (`mpg123 -k`; other players use their start-offset flag), resets the
 choreography and the latency tracker, and holds a dimmed frame while paused.
-Browsers can also stream `/api/song/audio`
-(range-capable); `static/js/song.js` keeps it within 0.25 s of the server position.
+Phones can also play the song (`/api/songs/<id>/audio`, range-capable):
+`static/js/song-device-audio.js` downloads the whole MP3 into a Blob before playing
+(streaming over Wi-Fi stalled), measures drift from the least-delayed recent state poll,
+and works it off with `playbackRate` (at most 3%); it only jumps when more than 0.8 s
+off, then waits 3 s. Seeking on every small drift is what made playback stutter.
 
 ## Architecture and where to change things
 

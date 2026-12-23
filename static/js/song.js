@@ -2,9 +2,7 @@
 (function () {
   "use strict";
   const $id = function (id) { return document.getElementById(id); };
-  const DRIFT_LIMIT_SECONDS = 0.25;
-  const POLL_LATENCY_SECONDS = 0.03;
-  let audio = null;
+  const DeviceAudio = window.DeviceAudio;
 
   function selectedSongId() { return $id("song-select").value || null; }
 
@@ -25,44 +23,9 @@
 
   function deviceAudioWanted() { return $id("song-device-audio").checked; }
 
-  let audioUrl = "";
-
-  function ensureAudio(url) {
-    const wanted = url || audioUrl;
-    if (!wanted) return audio;
-    if (!audio || audioUrl !== wanted) {  // a different song: load its audio
-      if (audio) audio.pause();
-      audioUrl = wanted;
-      audio = new Audio(wanted);
-      audio.preload = "auto";
-    }
-    return audio;
-  }
-
-  function playDeviceAudio() {
-    ensureAudio().play().catch(function () {
-      $id("song-status").textContent = "Tap the checkbox again to allow audio on this device.";
-    });
-  }
-
-  function stopDeviceAudio() {
-    if (audio) audio.pause();
-  }
-
   function syncDeviceAudio(song, receivedAt) {
-    if (!deviceAudioWanted()) return stopDeviceAudio();
-    const player = ensureAudio(song.audio_url);
-    if (song.paused) {  // hold still at the paused position, ready to resume
-      player.pause();
-      if (Math.abs(player.currentTime - song.position) > 0.05) player.currentTime = song.position;
-      return;
-    }
-    const age = (performance.now() - receivedAt) / 1000 + POLL_LATENCY_SECONDS;
-    const expected = Math.min(song.duration, song.position + age);
-    if (Math.abs(player.currentTime - expected) > DRIFT_LIMIT_SECONDS) {
-      player.currentTime = expected;
-    }
-    if (player.paused) playDeviceAudio();
+    if (!deviceAudioWanted()) return DeviceAudio.stop();
+    DeviceAudio.sync(song, receivedAt);
   }
 
   function syncSummary(song) {
@@ -98,14 +61,15 @@
     button.textContent = song ? "STOP THE SONG SHOW" : "PLAY THE SONG SHOW";
     button.disabled = !song && state.state !== "idle";
     if (!song) {
-      stopDeviceAudio();
-      if (audio) audio.currentTime = 0;
+      DeviceAudio.stop();
+      DeviceAudio.rewind();
       if (state.state === "idle" && !$id("song-status").dataset.error) {
         $id("song-status").textContent = "";
       }
       return;
     }
-    $id("song-status").textContent = song.pi_audio_error || (song.calibrating
+    const deviceStatus = deviceAudioWanted() ? DeviceAudio.status(song.id) : "";
+    $id("song-status").textContent = song.pi_audio_error || deviceStatus || (song.calibrating
       ? "Measuring speaker delay with the microphone…"
       : (song.paused ? "Paused · " : "Now: ") + song.section + syncSummary(song));
     syncDeviceAudio(song, receivedAt);
@@ -133,11 +97,8 @@
       post("/api/song/stop").catch(function () {});
       return;
     }
-    // Start device audio inside the click so mobile browsers allow it.
-    if (deviceAudioWanted() && selectedSongId()) {
-      ensureAudio("/api/songs/" + selectedSongId() + "/audio").play()
-        .then(function () { audio.pause(); }).catch(function () {});
-    }
+    // Allow device audio inside the click so mobile browsers permit it later.
+    if (deviceAudioWanted() && selectedSongId()) DeviceAudio.unlock(selectedSongId());
     post("/api/song/start", { pi_audio: $id("song-pi-audio").checked, song_id: selectedSongId() }).catch(function (error) {
       status.dataset.error = "1";
       status.textContent = error.message;
@@ -148,11 +109,13 @@
     loadSongs();
     $id("song-btn").addEventListener("click", toggle);
     $id("song-device-audio").addEventListener("change", function () {
-      if (this.checked && window.App.state && window.App.state.state === "song") {
-        playDeviceAudio();
-      } else if (!this.checked) {
-        stopDeviceAudio();
-      }
+      if (!this.checked) return DeviceAudio.stop();
+      // Download the song now, so it is ready before the show starts.
+      const playing = window.App.state && window.App.state.state === "song" && window.App.state.song;
+      DeviceAudio.unlock(playing ? playing.id : selectedSongId());
+    });
+    $id("song-select").addEventListener("change", function () {
+      if (deviceAudioWanted()) DeviceAudio.prepare(selectedSongId());
     });
     window.App.socket.on("state", render);
   });
@@ -160,7 +123,7 @@
   // Lets the transport controls move this device's audio immediately.
   window.SongAudio = {
     jump: function (seconds) {
-      if (audio && deviceAudioWanted()) audio.currentTime = seconds;
+      if (deviceAudioWanted()) DeviceAudio.jump(seconds);
     },
   };
 })();
